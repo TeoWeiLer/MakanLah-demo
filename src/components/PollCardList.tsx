@@ -1,0 +1,840 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import { AnimatePresence, motion, useAnimationControls } from "framer-motion";
+import {
+  Ban,
+  Box,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  ExternalLink,
+  Footprints,
+  Heart,
+  MapPin,
+  RefreshCw,
+  ShieldCheck,
+  ThumbsDown,
+  Utensils,
+  X,
+  Zap,
+} from "lucide-react";
+import type {
+  Poll,
+  PollOption,
+  PollVote,
+  Profile,
+  VoteType,
+} from "@/types/makanlah";
+import {
+  buildGoogleMapsPlaceUrl,
+  buildWalkingDirectionsUrl,
+} from "@/lib/sg-zones";
+import { sanitizeMapsUri } from "@/lib/url-safety";
+import { VenueDetailSheet } from "./VenueDetailSheet";
+
+export interface PollCardListProps {
+  poll: Poll;
+  votes: PollVote[];
+  profiles: Profile[];
+  activeUserId: string;
+  isVoting: boolean;
+  onVote: (pollId: string, optionId: string, vote: VoteType) => void;
+  onLockSpot?: (pollId: string, optionId: string) => void;
+  onOpen3DMap: (option: PollOption, allOptions: PollOption[]) => void;
+  consensusOptionId?: string | null;
+  onDecideForUs?: (
+    pollId: string,
+    trigger: "tie_breaker" | "anything_lah"
+  ) => void;
+  isDeciding?: boolean;
+  onShufflePoll?: (excludeIds: string[], excludeNames: string[]) => void;
+  isShuffling?: boolean;
+  passedVenueIds?: string[];
+  onPassVenue?: (venueId: string, venueName: string) => void;
+}
+
+interface HeartBurst {
+  id: number;
+  x: number;
+  rotate: number;
+  scale: number;
+  delay: number;
+}
+
+function PollOptionCard({
+  option,
+  index,
+  poll,
+  optionVotes,
+  profiles,
+  activeUserId,
+  isVoting,
+  isWinner,
+  isPassed,
+  onVote,
+  onOpen3DMap,
+  onOpenDetails,
+  onPassVenue,
+}: {
+  option: PollOption;
+  index: number;
+  poll: Poll;
+  optionVotes: PollVote[];
+  profiles: Profile[];
+  activeUserId: string;
+  isVoting: boolean;
+  isWinner: boolean;
+  isPassed: boolean;
+  onVote: (pollId: string, optionId: string, vote: VoteType) => void;
+  onOpen3DMap: (option: PollOption, allOptions: PollOption[]) => void;
+  onOpenDetails: (option: PollOption) => void;
+  onPassVenue?: (venueId: string, venueName: string) => void;
+}) {
+  const [hearts, setHearts] = useState<HeartBurst[]>([]);
+  const [stallsExpanded, setStallsExpanded] = useState(false);
+  const shakeControls = useAnimationControls();
+
+  const myVote = useMemo(
+    () => optionVotes.find((v) => v.user_id === activeUserId)?.vote ?? null,
+    [optionVotes, activeUserId]
+  );
+
+  const hasVeto = useMemo(
+    () => optionVotes.some((v) => v.vote === "no"),
+    [optionVotes]
+  );
+
+  const isLocked = poll.status === "consensus" || poll.status === "rerolled";
+  const isDimmed = (hasVeto || isPassed) && !isWinner;
+
+  const fallbackMapsUrl = buildGoogleMapsPlaceUrl(
+    option.name,
+    option.address,
+    option.lat,
+    option.lng
+  );
+  const mapsHref = sanitizeMapsUri(
+    option.maps_url || fallbackMapsUrl,
+    `${option.name} ${option.address || "Singapore"}`
+  );
+
+  const walkHref = sanitizeMapsUri(
+    buildWalkingDirectionsUrl(
+      option.name,
+      option.lat,
+      option.lng,
+      option.nearest_mrt
+    ),
+    `${option.name} ${option.address || "Singapore"}`
+  );
+
+  const handleVoteClick = (vote: VoteType) => {
+    if (isVoting || isLocked) return;
+
+    if (vote === "love") {
+      const base = Date.now();
+      const burst: HeartBurst[] = Array.from({ length: 6 }, (_, i) => ({
+        id: base + i,
+        x: (i - 2.5) * 18 + (Math.random() * 10 - 5),
+        rotate: Math.random() * 44 - 22,
+        scale: 0.8 + Math.random() * 0.55,
+        delay: i * 0.04,
+      }));
+      setHearts(burst);
+      window.setTimeout(() => {
+        setHearts((prev) => prev.filter((h) => h.id < base));
+      }, 950);
+    }
+
+    if (vote === "no") {
+      void shakeControls.start({
+        x: [0, -7, 7, -5, 5, -2, 0],
+        transition: { duration: 0.36 },
+      });
+    }
+
+    onVote(poll.id, option.id, vote);
+  };
+
+  const muisStalls = useMemo(
+    () => (option.hawker_stalls ?? []).filter((s) => s.is_muis_halal),
+    [option.hawker_stalls]
+  );
+  const nonHalalStalls = useMemo(
+    () => (option.hawker_stalls ?? []).filter((s) => !s.is_muis_halal),
+    [option.hawker_stalls]
+  );
+
+  const fitPct = option.decision_verification?.group_fit_pct;
+  const certNumber = option.muis_cert_number?.trim();
+  const isFullyVeg = Boolean(option.is_fully_vegetarian);
+  const hasVegOptions = Boolean(option.has_vegetarian_options);
+  const signatureDishes = Array.isArray(option.signature_dishes)
+    ? option.signature_dishes.map((d) => d.trim()).filter(Boolean).slice(0, 3)
+    : [];
+
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 14, scale: 0.98 }}
+      animate={{
+        opacity: isDimmed ? (isPassed ? 0.56 : 0.65) : 1,
+        y: 0,
+        scale: 1,
+      }}
+      transition={{
+        opacity: { duration: 0.2 },
+        y: { type: "spring", stiffness: 380, damping: 30, delay: index * 0.06 },
+        scale: {
+          type: "spring",
+          stiffness: 380,
+          damping: 30,
+          delay: index * 0.06,
+        },
+      }}
+    >
+      <motion.div
+        animate={shakeControls}
+        className={`relative overflow-hidden rounded-[20px] border bg-white transition-colors ${
+          isWinner
+            ? "border-emerald-400 shadow-[0_4px_20px_rgba(21,128,61,0.12)] ring-1 ring-emerald-200"
+            : isPassed
+              ? "border-dashed border-[#D6C9B8] bg-[#FAF6F0]"
+              : hasVeto
+                ? "border-[#E8DFD1] bg-[#FAF6F0]"
+                : "border-[#EDE4D8] shadow-[0_2px_12px_rgba(31,26,23,0.06)] hover:border-[#DFD4C4]"
+        }`}
+      >
+        {/* Winner Top Strip */}
+        {isWinner && (
+          <div className="flex items-center justify-between bg-emerald-50 px-3.5 py-1.5 border-b border-emerald-200">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-800">
+              <Check className="h-3.5 w-3.5 shrink-0" />
+              <span>Selected Spot</span>
+            </span>
+            <span className="text-[11px] font-medium text-emerald-700">
+              Everyone agreed
+            </span>
+          </div>
+        )}
+
+        <div className="p-3.5 space-y-2.5">
+          {/* Concise Top Badges */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {option.badge_type === "muis_verified" ? (
+                <>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                    <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-600" />
+                    <span>Halal · MUIS Certified</span>
+                  </span>
+                  {certNumber && (
+                    <span
+                      title={`MUIS Halal Certificate ${certNumber}`}
+                      className="inline-flex items-center rounded-full border border-[#EDE4D8] bg-[#FAF6F0] px-2 py-0.5 font-mono text-[10px] font-medium text-[#6E6259]"
+                    >
+                      Cert #{certNumber.replace(/^#/, "")}
+                    </span>
+                  )}
+                </>
+              ) : option.badge_type === "mixed_hawker" ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                  <Utensils className="h-3 w-3 shrink-0 text-amber-700" />
+                  <span>Mixed Hawker</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#EDE4D8] bg-[#FAF6F0] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6259]">
+                  <MapPin className="h-3 w-3 shrink-0" />
+                  <span>{option.badge_label || "Verified"}</span>
+                </span>
+              )}
+
+              {isFullyVeg ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-2 py-0.5 text-[11px] font-semibold text-green-700">
+                  🌱 100% Veg
+                </span>
+              ) : hasVegOptions ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-50 px-2 py-0.5 text-[11px] font-semibold text-green-700">
+                  🥗 Veg Options
+                </span>
+              ) : null}
+
+              {isPassed && !isWinner && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
+                  <Ban className="h-2.5 w-2.5 shrink-0" />
+                  <span>Passed</span>
+                </span>
+              )}
+            </div>
+
+            {typeof fitPct === "number" && (
+              <span className="shrink-0 rounded-full border border-[#EDE4D8] bg-[#FAF6F0] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#6E6259]">
+                {Math.round(fitPct)}% fit
+              </span>
+            )}
+          </div>
+
+          {/* Clickable Venue Name & Cuisine -> Opens VenueDetailSheet */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <button
+                type="button"
+                onClick={() => onOpenDetails(option)}
+                className="group text-left cursor-pointer focus:outline-none focus-visible:underline"
+              >
+                <h4
+                  className={`text-[15px] font-bold tracking-tight leading-snug transition group-hover:text-[#E04F26] ${
+                    isPassed && !isWinner
+                      ? "text-[#6E6259] line-through decoration-stone-400"
+                      : "text-[#1F1A17]"
+                  }`}
+                >
+                  {option.name}
+                </h4>
+              </button>
+              <p className="text-xs text-[#6E6259] mt-0.5">{option.cuisine}</p>
+            </div>
+
+            {!isLocked && onPassVenue && (
+              <button
+                type="button"
+                disabled={isVoting}
+                onClick={() => onPassVenue(option.id, option.name)}
+                aria-label={`Pass or veto ${option.name}`}
+                title={isPassed ? `${option.name} passed` : `Pass ${option.name}`}
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition active:scale-95 cursor-pointer disabled:opacity-40 ${
+                  isPassed
+                    ? "border-stone-300 bg-stone-200/80 text-stone-700"
+                    : "border-[#EDE4D8] bg-[#FAF6F0] text-[#6E6259] hover:border-red-200 hover:bg-red-50 hover:text-[#E04F26]"
+                }`}
+              >
+                <ThumbsDown className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* 1 Tidy Logistics Info Row */}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#6E6259]">
+            <span className="font-semibold text-[#1F1A17]">
+              {option.price_signal}
+            </span>
+            {option.opening_hours && (
+              <>
+                <span className="text-[#C8BCB0]">·</span>
+                <span>{option.opening_hours}</span>
+              </>
+            )}
+            {option.nearest_mrt && (
+              <>
+                <span className="text-[#C8BCB0]">·</span>
+                <span>
+                  {option.walking_mins ? `${option.walking_mins} min walk` : "Near"}{" "}
+                  from {option.nearest_mrt}
+                </span>
+              </>
+            )}
+          </div>
+
+          {/* Concise Reason */}
+          {option.why_it_works && (
+            <p className="rounded-xl bg-[#FAF6F0] border border-[#EFE7DA] px-3 py-2 text-xs leading-relaxed text-[#463D36]">
+              {option.why_it_works}
+            </p>
+          )}
+
+          {/* Compact Must-Try Chips */}
+          {signatureDishes.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-semibold text-[#9A8E83]">
+                Must-try:
+              </span>
+              {signatureDishes.map((dish) => (
+                <span
+                  key={dish}
+                  className="rounded-full border border-[#F0E4D4] bg-[#FFFDF9] px-2 py-0.5 text-[10px] font-medium text-[#6E6259]"
+                >
+                  {dish}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Expandable Hawker Stalls for Mixed Hawker */}
+          {option.badge_type === "mixed_hawker" &&
+            option.hawker_stalls &&
+            option.hawker_stalls.length > 0 && (
+              <div className="rounded-xl border border-[#EDE4D8] bg-[#FAF6F0] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setStallsExpanded((v) => !v)}
+                  className="flex min-h-[40px] w-full items-center justify-between gap-2 px-3 py-2 text-left text-[11px] font-semibold text-[#1F1A17] hover:bg-[#F2EAE0] transition cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Utensils className="h-3 w-3 shrink-0 text-amber-700" />
+                    <span>
+                      Stalls: {muisStalls.length} Halal (MUIS) ·{" "}
+                      {nonHalalStalls.length} Non-Halal
+                    </span>
+                  </span>
+                  {stallsExpanded ? (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#6E6259]" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6E6259]" />
+                  )}
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {stallsExpanded && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.18 }}
+                      className="border-t border-[#E8DFD1] px-3 py-2 space-y-1.5 bg-white"
+                    >
+                      {option.hawker_stalls.map((stall, sIdx) => (
+                        <div
+                          key={`${stall.stall_name}-${sIdx}`}
+                          className="flex items-start justify-between gap-2 text-[11px]"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {stall.is_muis_halal ? (
+                                <span className="inline-flex items-center rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700">
+                                  Halal (MUIS)
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center rounded bg-stone-100 border border-stone-200 px-1.5 py-0.5 text-[9px] font-semibold text-stone-600">
+                                  Non-Halal
+                                </span>
+                              )}
+                              <span className="font-medium text-[#1F1A17] truncate">
+                                {stall.stall_name}
+                              </span>
+                              {stall.unit_no && (
+                                <span className="text-[10px] font-mono text-[#9A8E83]">
+                                  {stall.unit_no}
+                                </span>
+                              )}
+                            </div>
+                            {stall.signature_dish && (
+                              <p className="text-[10px] text-[#6E6259] mt-0.5">
+                                {stall.signature_dish}
+                              </p>
+                            )}
+                          </div>
+                          {typeof stall.avg_price_sgd === "number" && (
+                            <span className="shrink-0 font-mono text-[10px] font-semibold text-[#6E6259]">
+                              ~${stall.avg_price_sgd.toFixed(0)}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+
+          {/* Clean Action Row: Details, 3D Map, Maps, Walk */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() => onOpenDetails(option)}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-[#E8DFD1] bg-[#FAF6F0] px-3 py-1.5 text-[11px] font-bold text-[#1F1A17] transition hover:border-[#DFD4C4] hover:bg-[#F2EAE0] active:scale-95 cursor-pointer"
+            >
+              <span>Details</span>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6E6259]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpen3DMap(option, poll.options)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#FAD7C8] bg-[#FFF2EC] px-3 py-1.5 text-[11px] font-semibold text-[#E04F26] transition hover:bg-[#FFE6DA] active:scale-95 cursor-pointer"
+            >
+              <Box className="h-3.5 w-3.5 shrink-0" />
+              <span>3D Map</span>
+            </button>
+
+            <a
+              href={mapsHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#EDE4D8] bg-[#FAF6F0] px-3 py-1.5 text-[11px] font-medium text-[#6E6259] transition hover:border-[#DFD4C4] hover:text-[#1F1A17]"
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0" />
+              <span>Maps</span>
+              <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
+            </a>
+
+            <a
+              href={walkHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#EDE4D8] bg-[#FAF6F0] px-3 py-1.5 text-[11px] font-medium text-[#6E6259] transition hover:border-[#DFD4C4] hover:text-[#1F1A17]"
+            >
+              <Footprints className="h-3.5 w-3.5 shrink-0" />
+              <span>Walk</span>
+            </a>
+          </div>
+
+          {/* Tidy Live Voter Pills */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#F0E9DE]">
+            {profiles.map((profile) => {
+              const pv = optionVotes.find((v) => v.user_id === profile.id);
+              return (
+                <div
+                  key={profile.id}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium border transition ${
+                    pv?.vote === "love"
+                      ? "border-[#FAD7C8] bg-[#FFF2EC] text-[#E04F26]"
+                      : pv?.vote === "yes"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : pv?.vote === "no"
+                          ? "border-stone-200 bg-stone-100 text-stone-500 line-through"
+                          : "border-[#EDE4D8] bg-[#FAF6F0] text-[#9A8E83]"
+                  }`}
+                >
+                  <span>{profile.avatar_emoji}</span>
+                  <span>{profile.name.split(" ")[0]}</span>
+                  {pv?.vote === "love" && <span>❤️</span>}
+                  {pv?.vote === "yes" && (
+                    <Check className="h-2.5 w-2.5 shrink-0 text-emerald-600" />
+                  )}
+                  {pv?.vote === "no" && (
+                    <X className="h-2.5 w-2.5 shrink-0 text-stone-500" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Grab-Style Tactile 3-Button Vote Bar */}
+          <div className="relative grid grid-cols-3 gap-2 pt-0.5">
+            {/* Floating heart particles on Love */}
+            <div className="pointer-events-none absolute right-6 bottom-8 z-20">
+              <AnimatePresence>
+                {hearts.map((h) => (
+                  <motion.span
+                    key={h.id}
+                    initial={{ opacity: 0, y: 0, x: 0, scale: 0.4 }}
+                    animate={{
+                      opacity: [0, 1, 1, 0],
+                      y: -72,
+                      x: h.x,
+                      rotate: h.rotate,
+                      scale: h.scale,
+                    }}
+                    exit={{ opacity: 0 }}
+                    transition={{
+                      duration: 0.85,
+                      delay: h.delay,
+                      ease: "easeOut",
+                    }}
+                    className="absolute text-base select-none"
+                  >
+                    ❤️
+                  </motion.span>
+                ))}
+              </AnimatePresence>
+            </div>
+
+            <button
+              type="button"
+              disabled={isVoting || isLocked}
+              onClick={() => handleVoteClick("no")}
+              className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-semibold transition active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                myVote === "no"
+                  ? "border-stone-700 bg-stone-700 text-white shadow-sm"
+                  : "border-[#E8DFD1] bg-white text-[#6E6259] hover:border-stone-300 hover:bg-stone-50 hover:text-[#1F1A17]"
+              }`}
+            >
+              <X className="h-3.5 w-3.5 shrink-0" />
+              <span>Nope</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isVoting || isLocked}
+              onClick={() => handleVoteClick("yes")}
+              className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-semibold transition active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                myVote === "yes"
+                  ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+                  : "border-[#E8DFD1] bg-white text-[#1F1A17] hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
+              }`}
+            >
+              <Check className="h-3.5 w-3.5 shrink-0" />
+              <span>Yes</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isVoting || isLocked}
+              onClick={() => handleVoteClick("love")}
+              className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-semibold transition active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                myVote === "love"
+                  ? "border-[#E04F26] bg-[#E04F26] text-white shadow-sm"
+                  : "border-[#EDE4D8] bg-white text-[#1F1A17] hover:border-[#FAD7C8] hover:bg-[#FFF2EC] hover:text-[#E04F26]"
+              }`}
+            >
+              <Heart
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  myVote === "love"
+                    ? "fill-white text-white"
+                    : "text-[#E04F26]"
+                }`}
+              />
+              <span>Love</span>
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+export function PollCardList({
+  poll,
+  votes,
+  profiles,
+  activeUserId,
+  isVoting,
+  onVote,
+  onOpen3DMap,
+  consensusOptionId,
+  onDecideForUs,
+  isDeciding = false,
+  onShufflePoll,
+  isShuffling = false,
+  passedVenueIds = [],
+  onPassVenue,
+}: PollCardListProps) {
+  const [selectedVenueId, setSelectedVenueId] = useState<string | null>(null);
+
+  const pollVotes = useMemo(
+    () => votes.filter((v) => v.poll_id === poll.id),
+    [votes, poll.id]
+  );
+
+  const passedSet = useMemo(() => new Set(passedVenueIds), [passedVenueIds]);
+
+  const isPollLocked =
+    poll.status === "consensus" ||
+    poll.status === "rerolled" ||
+    Boolean(consensusOptionId);
+
+  const selectedVenue = useMemo(
+    () => poll.options.find((o) => o.id === selectedVenueId) ?? null,
+    [poll.options, selectedVenueId]
+  );
+
+  // Detect ties or stalled voting across non-passed venues
+  const { isTie, isStalled, passedInPollCount } = useMemo(() => {
+    const activeOptions = poll.options.filter((o) => !passedSet.has(o.id));
+    const passedCount = poll.options.length - activeOptions.length;
+
+    const scores = activeOptions.map((option) => {
+      const optVotes = pollVotes.filter((v) => v.option_id === option.id);
+      let score = 0;
+      let positiveCount = 0;
+      let hasNo = false;
+      for (const v of optVotes) {
+        if (v.vote === "love") {
+          score += 3;
+          positiveCount += 1;
+        } else if (v.vote === "yes") {
+          score += 2;
+          positiveCount += 1;
+        } else if (v.vote === "no") {
+          score -= 3;
+          hasNo = true;
+        }
+      }
+      return { id: option.id, score, positiveCount, hasNo };
+    });
+
+    const maxScore = Math.max(0, ...scores.map((s) => s.score));
+    const topScored = scores.filter((s) => s.score === maxScore && maxScore > 0);
+    const tieDetected = topScored.length > 1;
+    const allVetoedOrEmpty =
+      activeOptions.length === 0 || scores.every((s) => s.hasNo);
+    const stalled =
+      tieDetected || allVetoedOrEmpty || pollVotes.length === 0;
+
+    return {
+      isTie: tieDetected,
+      isStalled: stalled,
+      passedInPollCount: passedCount,
+    };
+  }, [poll.options, pollVotes, passedSet]);
+
+  const decideTrigger: "tie_breaker" | "anything_lah" = isTie
+    ? "tie_breaker"
+    : "anything_lah";
+
+  const handleShuffleClick = () => {
+    if (!onShufflePoll || isShuffling || isDeciding) return;
+    const excludeIdSet = new Set<string>([
+      ...poll.options.map((o) => o.id),
+      ...passedVenueIds,
+    ]);
+    const excludeNameSet = new Set<string>(
+      poll.options.map((o) => o.name).filter(Boolean)
+    );
+    onShufflePoll(Array.from(excludeIdSet), Array.from(excludeNameSet));
+  };
+
+  const showActionBar =
+    !isPollLocked && Boolean(onDecideForUs || onShufflePoll);
+
+  return (
+    <div className="space-y-2.5 my-1">
+      <div className="flex items-center justify-between gap-2 px-1">
+        <span className="text-xs font-bold text-[#1F1A17]">
+          {poll.status === "consensus" || Boolean(consensusOptionId)
+            ? "Spot Locked"
+            : poll.status === "rerolled"
+              ? "Previous Shortlist"
+              : "Vote on a spot"}
+        </span>
+        <span className="text-[11px] text-[#9A8E83]">
+          {poll.options.length} {poll.options.length === 1 ? "spot" : "spots"}
+        </span>
+      </div>
+
+      {/* Sleek Active Poll Action Bar: Break Tie / Decide For Us + Shuffle New Picks */}
+      {showActionBar && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#EDE4D8] bg-white p-2 shadow-[0_2px_10px_rgba(31,26,23,0.04)]">
+            {onDecideForUs && (
+              <button
+                type="button"
+                disabled={isDeciding || isShuffling || isVoting}
+                onClick={() => onDecideForUs(poll.id, decideTrigger)}
+                className={`inline-flex min-h-[40px] flex-1 basis-[170px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                  isTie
+                    ? "bg-gradient-to-r from-[#E04F26] to-[#F59E0B] text-white shadow-[0_6px_16px_-4px_rgba(224,79,38,0.45)] animate-pulse hover:animate-none"
+                    : isStalled
+                      ? "bg-[#E04F26] text-white shadow-[0_6px_16px_-4px_rgba(224,79,38,0.35)] hover:bg-[#C63D19]"
+                      : "border border-[#FAD7C8] bg-[#FFF2EC] text-[#E04F26] hover:bg-[#FFE6DA]"
+                }`}
+              >
+                <Zap className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {isDeciding
+                    ? "Deciding..."
+                    : isTie
+                      ? "Break Tie"
+                      : "Decide For Us"}
+                </span>
+              </button>
+            )}
+
+            {onShufflePoll && (
+              <button
+                type="button"
+                disabled={isShuffling || isDeciding || isVoting}
+                onClick={handleShuffleClick}
+                title={
+                  passedVenueIds.length > 0
+                    ? `Shuffle fresh picks excluding ${passedVenueIds.length} passed spot${passedVenueIds.length === 1 ? "" : "s"}`
+                    : "Shuffle fresh dining picks"
+                }
+                className="inline-flex min-h-[40px] flex-1 basis-[150px] items-center justify-center gap-1.5 rounded-xl border border-[#E8DFD1] bg-[#FAF6F0] px-3.5 py-2 text-xs font-bold text-[#1F1A17] transition hover:border-[#DFD4C4] hover:bg-[#F2EAE0] active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 shrink-0 text-[#6E6259] ${
+                    isShuffling ? "animate-spin text-[#E04F26]" : ""
+                  }`}
+                />
+                <span>{isShuffling ? "Shuffling..." : "Shuffle New Picks"}</span>
+                {passedVenueIds.length > 0 && (
+                  <span className="rounded-full bg-[#FFF2EC] border border-[#FAD7C8] px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums text-[#E04F26]">
+                    -{passedVenueIds.length}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+
+          {isTie && onDecideForUs && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+              <span className="inline-flex items-center gap-1.5">
+                <Zap className="h-3.5 w-3.5 shrink-0 text-[#E04F26]" />
+                <span>Votes are tied — let Kopi break the deadlock.</span>
+              </span>
+            </div>
+          )}
+
+          {passedInPollCount > 0 && (
+            <div className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-[#6E6259]">
+              <Ban className="h-3 w-3 shrink-0 text-[#9A8E83]" />
+              <span>
+                {passedInPollCount} spot{passedInPollCount === 1 ? "" : "s"}{" "}
+                passed · excluded on shuffle
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
+        {poll.options.map((option, idx) => (
+          <PollOptionCard
+            key={option.id}
+            option={option}
+            index={idx}
+            poll={poll}
+            optionVotes={pollVotes.filter((v) => v.option_id === option.id)}
+            profiles={profiles}
+            activeUserId={activeUserId}
+            isVoting={isVoting}
+            isWinner={Boolean(
+              consensusOptionId && consensusOptionId === option.id
+            )}
+            isPassed={passedSet.has(option.id)}
+            onVote={onVote}
+            onOpen3DMap={onOpen3DMap}
+            onOpenDetails={(opt) => setSelectedVenueId(opt.id)}
+            onPassVenue={onPassVenue}
+          />
+        ))}
+      </div>
+
+      {/* Rich Venue Detail Sheet */}
+      <VenueDetailSheet
+        venue={selectedVenue}
+        onClose={() => setSelectedVenueId(null)}
+        votes={pollVotes}
+        profiles={profiles}
+        activeUserId={activeUserId}
+        isDecided={isPollLocked}
+        isVoting={isVoting}
+        isPassed={selectedVenue ? passedSet.has(selectedVenue.id) : false}
+        onVote={(vote) => {
+          if (selectedVenue) {
+            onVote(poll.id, selectedVenue.id, vote);
+          }
+        }}
+        onPassVeto={
+          onPassVenue && !isPollLocked && selectedVenue
+            ? () => onPassVenue(selectedVenue.id, selectedVenue.name)
+            : undefined
+        }
+        onOpen3DMap={
+          selectedVenue
+            ? () => {
+                const target = selectedVenue;
+                setSelectedVenueId(null);
+                onOpen3DMap(target, poll.options);
+              }
+            : undefined
+        }
+      />
+    </div>
+  );
+}
+
+export default PollCardList;

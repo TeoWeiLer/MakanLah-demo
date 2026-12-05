@@ -1,0 +1,12 @@
+# Google Cloud Build / Cloud Run deploy ignore rules
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+node_modules/
+.next/
+out/
+build/
+*.log
+*.tsbuildinfo
