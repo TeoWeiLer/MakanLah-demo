@@ -1,8 +1,15 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+function readRuntimeEnv(key: string): string | undefined {
+  return process.env[key];
+}
+
 export function isServerSupabaseConfigured(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") || readRuntimeEnv("SUPABASE_URL");
+  const key =
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") ||
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY") ||
+    readRuntimeEnv("SUPABASE_ANON_KEY");
   return Boolean(
     url &&
       key &&
@@ -14,8 +21,12 @@ export function isServerSupabaseConfigured(): boolean {
 
 export function getSupabaseServerClient(): SupabaseClient | null {
   if (!isServerSupabaseConfigured()) return null;
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+  const url = (readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") || readRuntimeEnv("SUPABASE_URL"))!;
+  const key = (
+    readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY") ||
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY") ||
+    readRuntimeEnv("SUPABASE_ANON_KEY")
+  )!;
   return createClient(url, key, {
     auth: {
       persistSession: false,
